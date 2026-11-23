@@ -2014,7 +2014,8 @@ def _openbot_dispatch_actions(command, m, path, room, chat_name, args):
     if dispatcher is None or not dispatcher.handles(room):
         return None
     parsed = openbot_dispatch.parse(command, dispatcher.targets)
-    if parsed is None:
+    guidance = openbot_dispatch.capability_reply(command, dispatcher.targets) if parsed is None else None
+    if parsed is None and guidance is None:
         return None
     try:
         admin = bot_config.BotConfig(getattr(args, 'bot_config', bot_config.DEFAULT_PATH)
@@ -2024,6 +2025,8 @@ def _openbot_dispatch_actions(command, m, path, room, chat_name, args):
     if not admin or path != 'metadata':
         _action_log(f'[dispatch] refused id={m.get("id")} admin={admin} mention={path}')
         return []
+    if guidance is not None:
+        return [{'type': 'send_text', 'text': guidance}]
     if parsed.error:
         return [{'type': 'send_text', 'text': parsed.error}]
     try:

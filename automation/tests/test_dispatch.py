@@ -158,6 +158,16 @@ class BotWiringTests(unittest.TestCase):
         self.assertEqual(self.run_actions([ROOM], OWNER, 'metadata', room=OTHER_ROOM), (None, False))
         self.assertEqual(self.run_actions([ROOM], OWNER, 'metadata', text='你好'), (None, False))
 
+    def test_capability_question_returns_usage_without_submitting(self):
+        question = '請說明你是否能夠與其他的 Open Bot Agent 相互溝通。'
+        actions, submitted = self.run_actions([ROOM], OWNER, 'metadata', text=question)
+        self.assertFalse(submitted)
+        self.assertEqual(len(actions), 1)
+        self.assertIn('交給 OpenBot 系統維護：', actions[0]['text'])
+        self.assertEqual(self.run_actions([ROOM], OWNER, 'text', text=question), ([], False))
+        self.assertEqual(self.run_actions([ROOM], OWNER, 'metadata', room=OTHER_ROOM, text=question),
+                         (None, False))
+
 
 if __name__ == '__main__':
     unittest.main()

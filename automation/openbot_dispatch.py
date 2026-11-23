@@ -78,6 +78,25 @@ def parse(command, targets=DEFAULT_TARGETS):
     return Parsed(target=alias, question=question)
 
 
+_CAPABILITY_QUESTION = re.compile(
+    r"^(?:請(?:問|說明|告訴我)\s*)?(?:你|openbart)?\s*(?:現在|目前)?\s*"
+    r"(?:是否|能|可|有辦法).*?open\s*bot\s*agents?\s*"
+    r"(?:相互|互相|直接)?\s*(?:溝通|通訊|協作|聯絡|對話|轉交|詢問)"
+    r"(?:嗎|呢)?[？?。！!\s]*$",
+    re.I,
+)
+
+
+def capability_reply(command, targets):
+    if not targets or not _CAPABILITY_QUESTION.fullmatch(command or ""):
+        return None
+    return (
+        "可以從這個群組把指定工作轉交給 OpenBot Agent。請用 LINE 的 @ 功能標記我，再輸入"
+        f"「交給 OpenBot {targets[0]}：<問題>」。完成後會在這個群組回覆。"
+        f"可指定的對象有 {'、'.join(targets)}。"
+    )
+
+
 def request_id_for(room, message_id):
     return hashlib.sha256(f"line:{room}:{message_id}".encode()).hexdigest()[:32]
 
