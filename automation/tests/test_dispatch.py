@@ -163,10 +163,31 @@ class BotWiringTests(unittest.TestCase):
         actions, submitted = self.run_actions([ROOM], OWNER, 'metadata', text=question)
         self.assertFalse(submitted)
         self.assertEqual(len(actions), 1)
-        self.assertIn('交給 OpenBot 系統維護：', actions[0]['text'])
+        self.assertIn('幫我問系統維護：', actions[0]['text'])
         self.assertEqual(self.run_actions([ROOM], OWNER, 'text', text=question), ([], False))
         self.assertEqual(self.run_actions([ROOM], OWNER, 'metadata', room=OTHER_ROOM, text=question),
                          (None, False))
+
+    def test_direct_meet_monitor_query_routes_to_maintenance(self):
+        query = '說明你的 Google Meet 助理系統所監控的 Google Meet 會議網址。'
+        parsed = od.parse(query)
+        self.assertEqual(parsed.target, '系統維護')
+        self.assertIn(query, parsed.question)
+        self.assertIn('唯讀', parsed.question)
+        self.assertEqual(od.parse('Google Meet 的監聽網址是什麼？').target, '系統維護')
+        self.assertTrue(self.run_actions([ROOM], OWNER, 'metadata', text=query)[1])
+        self.assertEqual(self.run_actions([ROOM], OWNER, 'text', text=query), ([], False))
+        self.assertEqual(self.run_actions([ROOM], SELF, 'metadata', text=query), ([], False))
+        self.assertEqual(self.run_actions([ROOM], OWNER, 'metadata', room=OTHER_ROOM, text=query),
+                         (None, False))
+        self.assertIsNone(od.parse(query, targets=('會議小助手',)))
+        self.assertIsNone(od.parse('修改 Google Meet 所監控的會議網址'))
+        self.assertIsNone(od.parse('查 Google Meet 監控網址，然後修改設定'))
+
+    def test_natural_language_can_name_a_configured_agent(self):
+        parsed = od.parse('幫我問系統維護：Whisper 有沒有在跑？')
+        self.assertEqual((parsed.target, parsed.question), ('系統維護', 'Whisper 有沒有在跑？'))
+        self.assertIsNone(od.parse('請幫我問小王：今天有空嗎？'))
 
 
 if __name__ == '__main__':

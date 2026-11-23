@@ -1,8 +1,8 @@
 """Hand an owner's LINE command to an OpenBot agent and post the answer back.
 
-Format (after the bot's @-mention is removed):
-
-    交給 OpenBot <alias>：<question>
+Named hand-offs accept `交給 OpenBot <alias>：<question>` and
+`幫我問<alias>：<question>` after the bot's @-mention is removed.
+Read-only Meet monitoring queries can also be routed to the maintenance agent.
 
 `alias` must be one of the configured names (`targets`); the model and the
 LINE text never choose an agent id. Only rooms listed in `rooms` and
@@ -45,6 +45,20 @@ DEFAULT_TIMEOUT = 1800.0
 SEND_ATTEMPTS = 3
 _PREFIX = re.compile(r"^\s*交給\s*openbot\s*(.*)$", re.I | re.S)
 _ALIAS = re.compile(r"^\s*([^\s:：]+)\s*[:：]\s*(.*)$", re.S)
+_NAMED_QUESTION = re.compile(
+    r"^\s*(?:請\s*)?(?:(?:幫我|替我|代我)\s*)?(?:詢問|問)\s*"
+    r"(?:open\s*bot\s*)?([^\s:：]+)(?:\s*[:：]\s*|\s+)(.*)$",
+    re.I | re.S,
+)
+_MEET_REFERENCE = re.compile(r"google\s*meet", re.I)
+_MEET_MONITOR_QUERY = re.compile(
+    r"(?:(?:請\s*)?(?:幫我\s*)?(?:說明|查(?:一下|詢|看)?|確認|列出|告訴我|問)\s*)?"
+    r"(?:你(?:們)?的\s*)?(?:google\s*meet\s*(?:助理(?:系統)?|小助手)?\s*(?:的\s*)?)?"
+    r"(?:目前|現在)?\s*(?:所|正在|有在)?\s*(?:監控|監聽|巡檢)(?:的)?\s*"
+    r"(?:google\s*meet\s*)?(?:會議(?:室)?\s*)?(?:網址|連結|狀態|設定)"
+    r"(?:是什麼|有哪些)?[。！？?!]*",
+    re.I,
+)
 REQUEST_ID = re.compile(r"[0-9a-f]{32}\Z")
 
 
@@ -61,16 +75,25 @@ class Parsed:
 
 def parse(command, targets=DEFAULT_TARGETS):
     """None when the command is not a dispatch; else Parsed (maybe with error)."""
-    match = _PREFIX.match(command or "")
-    if not match:
-        return None
-    rest = _ALIAS.match(match.group(1))
-    names = "、".join(targets)
-    if not rest:
-        return Parsed(error=f"格式：交給 OpenBot <對象>：<問題>。可用對象：{names}")
-    alias, question = rest.group(1).strip(), rest.group(2).strip()
-    if alias not in targets:
-        return Parsed(error=f"未知的對象「{alias[:20]}」。可用對象：{names}")
+    command = (command or "").strip()
+    explicit = _PREFIX.match(command)
+    if explicit:
+        rest = _ALIAS.match(explicit.group(1))
+        if not rest:
+            return Parsed(error=f"格式：交給 OpenBot <對象>：<問題>。可用對象：{'、'.join(targets)}")
+        alias, question = rest.groups()
+        if alias not in targets:
+            return Parsed(error=f"未知的對象「{alias[:20]}」。可用對象：{'、'.join(targets)}")
+    else:
+        named = _NAMED_QUESTION.fullmatch(command)
+        if named and named.group(1) in targets:
+            alias, question = named.groups()
+        elif "系統維護" in targets and _MEET_REFERENCE.search(command) and _MEET_MONITOR_QUERY.fullmatch(command):
+            alias = "系統維護"
+            question = f"{command} 請唯讀查證，只回報適合在原群組分享的資料。"
+        else:
+            return None
+    question = question.strip()
     if not question:
         return Parsed(error="問題是空的")
     if len(question) > QUESTION_MAX:
@@ -91,8 +114,10 @@ def capability_reply(command, targets):
     if not targets or not _CAPABILITY_QUESTION.fullmatch(command or ""):
         return None
     return (
-        "可以從這個群組把指定工作轉交給 OpenBot Agent。請用 LINE 的 @ 功能標記我，再輸入"
-        f"「交給 OpenBot {targets[0]}：<問題>」。完成後會在這個群組回覆。"
+        "可以從這個群組聯絡 OpenBot Agent。請用 LINE 的 @ 功能標記我，再輸入"
+        f"「幫我問{targets[0]}：<問題>」。"
+        + ("也可以直接問「請查 Google Meet 監聽網址」。" if "系統維護" in targets else "")
+        + "完成後會在這個群組回覆。"
         f"可指定的對象有 {'、'.join(targets)}。"
     )
 
