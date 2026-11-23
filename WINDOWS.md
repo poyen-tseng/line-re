@@ -67,3 +67,18 @@ desktop whose user has been idle for `LINE_LIKE_MIN_IDLE` seconds (default
 then the 👍 icon by diffing window captures, clicks them with the real
 cursor (restored afterwards) and confirms the reaction in memory. While the
 desktop is locked or in use, likes are skipped and logged, never clicked.
+
+## OpenBot hand-off (optional)
+
+`automation/openbot_dispatch.py` lets an admin hand a question to an
+OpenBot agent from LINE and get its answer back in the same room:
+
+    @<bot> 交給 OpenBot <alias>：<question>
+
+Configure `openbot_dispatch` in `bot_config.json` with `rooms`, `targets`
+(fixed alias list), `webhook_url`, `dir` (request/result exchange folder),
+`secret_env` and/or `secret_files` for the HMAC signing secret, and
+`timeout_s`. Only listed rooms, admin senders and real MENTION metadata are
+accepted. The request file holds only `request_id`, `target` and `question`;
+the room stays in the local state file. Each answer and each timeout notice is
+sent once; `--dry-run` neither writes nor posts.

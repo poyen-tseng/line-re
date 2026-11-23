@@ -70,6 +70,7 @@ import coding_jobs
 import operator_commands
 import vm_control
 import platform_compat as pc
+import openbot_dispatch
 
 # OTP / verification-code messages are never fed as actionable text and
 # never receive a drafted reply.
@@ -1987,6 +1988,83 @@ def _execute_actions_inner(actions, command_id, chat_name, room, args, gx, st,
     return ((not first_send_failed) or side_effect), sent_any
 
 
+_DISPATCH_WARNED = set()
+
+
+def _dispatcher(args):
+    """Configured OpenBot dispatcher, or None when the feature is off."""
+    try:
+        cfg = bot_config.BotConfig(getattr(args, 'bot_config', bot_config.DEFAULT_PATH)
+                                   ).get('openbot_dispatch')
+        return openbot_dispatch.Dispatcher(cfg) if cfg else None
+    except (bot_config.ConfigError, openbot_dispatch.DispatchError, ValueError, TypeError) as exc:
+        if str(exc) not in _DISPATCH_WARNED:
+            _DISPATCH_WARNED.add(str(exc))
+            _action_log(f'[dispatch] disabled: {exc}')
+        return None
+
+
+def _openbot_dispatch_actions(command, m, path, room, chat_name, args):
+    """Actions for an OpenBot hand-off, or None when this is not one.
+
+    Only configured rooms, only an admin sender, only real MENTION metadata
+    (no text fallback); the alias list is fixed by config.
+    """
+    dispatcher = _dispatcher(args)
+    if dispatcher is None or not dispatcher.handles(room):
+        return None
+    parsed = openbot_dispatch.parse(command, dispatcher.targets)
+    if parsed is None:
+        return None
+    try:
+        admin = bot_config.BotConfig(getattr(args, 'bot_config', bot_config.DEFAULT_PATH)
+                                     ).is_admin(m.get('from'), getattr(args, 'admin', None))
+    except bot_config.ConfigError:
+        admin = False
+    if not admin or path != 'metadata':
+        _action_log(f'[dispatch] refused id={m.get("id")} admin={admin} mention={path}')
+        return []
+    if parsed.error:
+        return [{'type': 'send_text', 'text': parsed.error}]
+    try:
+        reply, rid = dispatcher.submit(room, chat_name, m.get('id'), parsed, dry_run=args.dry_run)
+    except openbot_dispatch.DispatchError as exc:
+        reply, rid = f'無法交給 {parsed.target}：{exc}', '-'
+    _action_log(f'[dispatch] id={m.get("id")} target={parsed.target} request={rid[:8]} '
+                f'dry_run={args.dry_run} reply={"yes" if reply else "duplicate"}')
+    return [{'type': 'send_text', 'text': reply}] if reply else []
+
+
+def _dispatch_openbot_results(args, gx, st):
+    """Send ready OpenBot answers to their rooms, once each."""
+    if args.dry_run or gx.stop:
+        return
+    dispatcher = _dispatcher(args)
+    if dispatcher is None:
+        return
+    try:
+        due = dispatcher.poll()
+    except (openbot_dispatch.DispatchError, OSError) as exc:
+        _action_log(f'[dispatch] poll failed: {exc}')
+        return
+    for rid, room, chat, text in due:
+        if gx.stop:
+            dispatcher.finished(rid, False, retryable=True)
+            continue
+        text = ga.collapse_text(text, limit=1000)
+        try:
+            ok, rc = _send_verified_text(chat, text, room, args.self_mid)
+        except (OSError, RuntimeError) as exc:
+            ok, rc = False, f'error:{type(exc).__name__}'
+        retryable = (not ok) and rc in send_message.SAFE_RETRY_CODES
+        dispatcher.finished(rid, ok, retryable=retryable)
+        now = time.time()
+        st.last_send_at = now
+        st.last_group[room] = now
+        _action_log(f'[dispatch] result request={rid[:8]} room={room} '
+                    f'status={"delivered" if ok else ("retry" if retryable else "unconfirmed")} rc={rc}')
+
+
 def _job_store(args):
     return coding_jobs.JobStore(getattr(args, 'jobs_root', coding_jobs.DEFAULT_ROOT),
                                 getattr(args, 'job_timeout', 1800), getattr(args, 'max_jobs', 2))
@@ -2202,7 +2280,16 @@ def _group_bot_handle_inner(messages, contacts, seen, args, group_map, gx, st):
             t_grok = time.time()
             actions = operator_commands.parse_command(command)
             plugin = _room_plugin(args, room)
-            if actions is not None:
+            handoff = None if actions is not None else _openbot_dispatch_actions(
+                command, m, path, room, chat_name, args)
+            if handoff is not None:
+                actions, source, truncated, raw = handoff, 'openbot-dispatch', False, ''
+                if not actions:
+                    continue
+                if reactor:
+                    reactor.submit(m, chat_name)
+                    reactor.reply_ready(mid)
+            elif actions is not None:
                 source, truncated, raw = 'explicit', False, ''
                 if reactor:
                     reactor.submit(m, chat_name)
@@ -2468,8 +2555,10 @@ def _group_bot_run(args, gx, seen, group_map, reactor):
         if reactor:
             with reactor.command_batch():
                 _dispatch_completed_jobs(args, gx, st)
+                _dispatch_openbot_results(args, gx, st)
         else:
             _dispatch_completed_jobs(args, gx, st)
+            _dispatch_openbot_results(args, gx, st)
         watch_messages.save_state(args.state_file, seen)
 
     pid = lc.find_line_pid()
