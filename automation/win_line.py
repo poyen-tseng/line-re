@@ -231,6 +231,10 @@ def elements(pid, hwnd, max_elements=None, screenshot=False):
     if max_elements:
         payload["max_elements"] = max_elements
     state = call("get_window_state", payload)
+    # Long chat histories can push the composer past the default UIA limit.
+    # Discard stale tokens and retry once, respecting explicit caller limits.
+    if max_elements is None and state.get("truncated"):
+        state = call("get_window_state", dict(payload, max_elements=5000))
     return state.get("elements") or [], state
 
 

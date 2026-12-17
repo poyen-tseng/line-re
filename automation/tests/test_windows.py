@@ -44,6 +44,22 @@ def bot_args(**kw):
     return ns
 
 
+class WindowTreeTests(unittest.TestCase):
+    def test_long_chat_refreshes_tokens_for_attachment(self):
+        button = dict(role="Button", label="Send file", element_token="fresh")
+        first = dict(elements=[dict(element_token="old")], truncated=True)
+        with patch.object(win_line, "call", side_effect=[first, dict(elements=[button])]) as read:
+            els, _ = win_line.elements(1, 2)
+        self.assertEqual(els, [button])
+        self.assertEqual(read.call_args.args[1]["max_elements"], 5000)
+
+    def test_explicit_limit_or_complete_tree_needs_one_read(self):
+        for limit in (400, None):
+            with patch.object(win_line, "call", return_value=dict(truncated=bool(limit))) as read:
+                win_line.elements(1, 2, max_elements=limit)
+                read.assert_called_once()
+
+
 class LockAndLauncherTests(unittest.TestCase):
     def test_lock_excludes_second_holder_until_released(self):
         with tempfile.TemporaryDirectory() as tmp:
